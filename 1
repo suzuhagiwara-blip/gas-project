@@ -1,0 +1,145 @@
+function generateAnalysisTables() {
+ var ss = SpreadsheetApp.getActiveSpreadsheet();
+ var sourceSheet = ss.getActiveSheet();
+ var lastRow = sourceSheet.getLastRow();
+ var lastCol = sourceSheet.getLastColumn();
+
+
+ if (lastRow < 2) {
+   SpreadsheetApp.getUi().alert("データがありません。シートを確認してください。");
+   return;
+ }
+
+
+ var sourceRange = sourceSheet.getRange(1, 1, lastRow, lastCol);
+ var headers = sourceSheet.getRange(1, 1, 1, lastCol).getValues()[0];
+ var kanyuIdx = headers.indexOf("加入者");
+
+
+ if (kanyuIdx === -1) {
+   SpreadsheetApp.getUi().alert("エラー：「加入者」列が見つかりません。");
+   return;
+ }
+
+
+ var timestamp = Utilities.formatDate(new Date(), "JST", "MMdd_HHmm");
+ var destSheet = ss.insertSheet("分析確定_" + timestamp, 0);
+ destSheet.activate();
+
+
+ var targetRows = ["raw_gender", "年代", "raw_child_status","raw_present", "リファラー"];
+ var refererMap = {
+   "A":"LINE", "B":"APP", "C":"APP", "D":"TikTok", "E":"LINE",
+   "F":"Facebook", "G":"Google", "H":"APP", "I":"APP", "J":"TT Google",
+   "K":"APP", "L":"サンクスページ", "M":"APP", "N":"WEB", "O":"APP",
+   "P":"APP", "Q":"サンクスページ_ポップアップ", "S":"WEB", "T":"APP",
+   "U":"APP", "V":"メルマガ", "W":"WEB", "X":"APP", "Y":"Yahoo広告",
+   "R":"APP", "Z":"懸賞サイト"
+ };
+
+
+ var currentY = 1;
+ var BUFFER = 8;
+
+
+ targetRows.forEach(function(rowName) {
+   var rowIdx = headers.indexOf(rowName);
+   if (rowIdx === -1) return;
+
+
+   var pivotTable = destSheet.getRange(currentY, 1).createPivotTable(sourceRange);
+   pivotTable.addRowGroup(rowIdx + 1);
+   pivotTable.addColumnGroup(kanyuIdx + 1);
+   pivotTable.addPivotValue(kanyuIdx + 1, SpreadsheetApp.PivotTableSummarizeFunction.COUNTA);
+
+
+   SpreadsheetApp.flush();
+
+
+   var pivotHeader = destSheet.getRange(currentY + 1, 1, 1, 10).getValues()[0];
+   var colMaru = -1, colTotal = -1;
+   for (var j = 0; j < pivotHeader.length; j++) {
+     if (pivotHeader[j] === "○") colMaru = j;
+     if (pivotHeader[j] === "総計") colTotal = j;
+   }
+   if (colTotal === -1) colTotal = 2;
+
+
+   var startCol = 7;
+   var headerRow = currentY + 1;
+   destSheet.getRange(headerRow, startCol, 1, 5)
+     .setValues([[rowName, "ご送客数", "加入数", "加入率", "構成比"]])
+     .setBackground("#4a86e8").setFontColor("white").setFontWeight("bold");
+
+
+   var pivotLabels = destSheet.getRange(currentY + 2, 1, 150, 10).getValues();
+   var aggregatedData = [];
+   var pivotHeight = 0;
+
+
+   for (var i = 0; i < pivotLabels.length; i++) {
+     var label = pivotLabels[i][0];
+     if (label === "" || label === "総計") {
+       if (label === "総計") pivotHeight++;
+       break;
+     }
+     pivotHeight++;
+
+
+     var targetLabel = (rowName === "リファラー") ? (refererMap[label] || label) : label;
+     var totalVal = pivotLabels[i][colTotal] || 0;
+     var maruVal = (colMaru !== -1) ? (pivotLabels[i][colMaru] || 0) : 0;
+
+
+     var found = false;
+     for (var k = 0; k < aggregatedData.length; k++) {
+       if (aggregatedData[k].label === targetLabel) {
+         aggregatedData[k].totalVal += totalVal;
+         aggregatedData[k].maruVal += maruVal;
+         found = true;
+         break;
+       }
+     }
+     if (!found) aggregatedData.push({label: targetLabel, totalVal: totalVal, maruVal: maruVal});
+   }
+
+
+   var totalKanyuSum = 0, totalTotalSum = 0;
+   for (var m = 0; m < aggregatedData.length; m++) {
+     totalKanyuSum += aggregatedData[m].maruVal;
+     totalTotalSum += aggregatedData[m].totalVal;
+   }
+
+
+   for (var n = 0; n < aggregatedData.length; n++) {
+     var d = aggregatedData[n];
+     var tr = headerRow + n + 1;
+     destSheet.getRange(tr, startCol, 1, 5).setValues([[
+       d.label, d.totalVal, d.maruVal,
+       (d.totalVal > 0 ? d.maruVal / d.totalVal : 0),
+       (totalKanyuSum > 0 ? d.maruVal / totalKanyuSum : 0)
+     ]]);
+   }
+
+
+   var lastRowPos = headerRow + aggregatedData.length + 1;
+   destSheet.getRange(lastRowPos, startCol, 1, 5).setValues([[
+     "総計", totalTotalSum, totalKanyuSum,
+     (totalTotalSum > 0 ? totalKanyuSum / totalTotalSum : 0), 1
+   ]]).setFontWeight("bold").setBackground("#eeeeee");
+
+
+   destSheet.getRange(headerRow + 1, startCol + 1, aggregatedData.length + 1, 2).setNumberFormat("#,##0");
+   destSheet.getRange(headerRow + 1, startCol + 3, aggregatedData.length + 1, 2).setNumberFormat("0.00%");
+
+
+   var actualHeight = (pivotHeight > aggregatedData.length) ? pivotHeight : aggregatedData.length;
+   currentY += (actualHeight + BUFFER + 2);
+ });
+
+
+ destSheet.activate();
+ SpreadsheetApp.getUi().alert("完了。");
+}
+
+
